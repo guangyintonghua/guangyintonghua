@@ -1,0 +1,8 @@
+interface:
+  display_name: "竞品图库识别"
+  short_description: "识别桌布竞品图，归类主图和详情图风格并反推设计提示词"
+  default_prompt: "Use $tablecloth-competitor-gallery to inspect the newest images in the competitor gallery and classify their main-image and detail-page creative directions."
+
+policy:
+  allow_implicit_invocation: true
+
