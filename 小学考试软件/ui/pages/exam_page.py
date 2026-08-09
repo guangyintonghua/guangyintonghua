@@ -23,19 +23,20 @@ class GenerateWorker(QThread):
     finished = pyqtSignal(dict)
     error = pyqtSignal(str)
 
-    def __init__(self, grade, semester, topics, type_counts, difficulty):
+    def __init__(self, grade, semester, topics, type_counts, difficulty, textbook_version):
         super().__init__()
         self.grade = grade
         self.semester = semester
         self.topics = topics
         self.type_counts = type_counts
         self.difficulty = difficulty
+        self.textbook_version = textbook_version
 
     def run(self):
         try:
             result = ai_engine.generate_exam(
                 self.grade, self.semester, self.topics,
-                self.type_counts, self.difficulty
+                self.type_counts, self.difficulty, self.textbook_version
             )
             self.finished.emit(result)
         except Exception as e:
@@ -392,7 +393,7 @@ class ExamPage(QWidget):
 
         grade = self._grade_combo.currentText()
         semester = self._semester_combo.currentText()
-        units = get_units_for_grade_semester(grade, semester)
+        units = get_units_for_grade_semester(grade, semester, config.get("textbook_version"))
 
         for unit, kps in units.items():
             unit_lbl = QLabel(unit)
@@ -447,7 +448,7 @@ class ExamPage(QWidget):
         self._worker = GenerateWorker(
             self._grade_combo.currentText(),
             self._semester_combo.currentText(),
-            topics, type_counts, diff
+            topics, type_counts, diff, config.get("textbook_version")
         )
         self._worker.finished.connect(self._on_generated)
         self._worker.error.connect(self._on_generate_error)
@@ -582,6 +583,7 @@ class ExamPage(QWidget):
             topics=topics,
             questions=questions,
             total_score=total,
+            textbook_version=config.get("textbook_version") or "人教版（PEP）",
         )
         return exam_id
 

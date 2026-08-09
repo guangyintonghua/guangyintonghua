@@ -124,12 +124,16 @@ def generate_exam(
     topics: list[str],
     type_counts: dict,  # {题型: (数量, 每题分值)}
     difficulty: tuple = (40, 40, 20),  # easy/medium/hard %
+    textbook_version: str | None = None,
 ) -> dict:
     from data.regions import get_exam_context
+    from core.knowledge_map import get_textbook_book, normalize_textbook_version
     region = config.get("region") or "全国通用"
-    textbook = config.get("textbook_version") or "人教版（PEP）"
+    textbook = normalize_textbook_version(textbook_version or config.get("textbook_version"))
+    book = get_textbook_book(grade, semester, textbook)
     ctx = get_exam_context(region, textbook)
-    region_context = f"\n{ctx}\n" if ctx else ""
+    book_context = f"【教材依据】{textbook}；{book['title']}；ISBN {book['isbn']}；{book['approved_year']}审定。" if book else f"【教材依据】{textbook}。"
+    region_context = f"\n{book_context}\n只允许围绕本次所选知识点出题，不得混入其他教材版本或未学册次的内容。\n{ctx}\n" if ctx else f"\n{book_context}\n只允许围绕本次所选知识点出题，不得混入其他教材版本或未学册次的内容。\n"
 
     type_lines = "\n".join(
         f"  - {t}：{v[0]}道，每题{v[1]}分" for t, v in type_counts.items() if v[0] > 0
@@ -183,7 +187,8 @@ GRADE_USER = """批改以下题目：
 }}"""
 
 
-def grade_question(question: dict, student_answer: str) -> dict:
+def grade_question(question: dict, student_answer: str, textbook_version: str | None = None,
+                   grade: str = "", semester: str = "") -> dict:
     if not student_answer or student_answer.strip() in ("", "未作答"):
         return {
             "is_correct": False,
@@ -191,7 +196,11 @@ def grade_question(question: dict, student_answer: str) -> dict:
             "error_type": "未作答",
             "error_desc": "学生未填写答案",
         }
-    user_msg = GRADE_USER.format(
+    from core.knowledge_map import get_textbook_book, normalize_textbook_version
+    textbook = normalize_textbook_version(textbook_version or config.get("textbook_version"))
+    book = get_textbook_book(grade, semester, textbook) if grade and semester else None
+    textbook_context = f"教材版本：{textbook}" + (f"；教材：{book['title']}（ISBN {book['isbn']}）" if book else "")
+    user_msg = textbook_context + "\n请按此教材的术语、方法与本题标准答案批改。\n\n" + GRADE_USER.format(
         content=question["content"],
         qtype=question["type"],
         answer=question["answer"],
@@ -208,12 +217,13 @@ def grade_question(question: dict, student_answer: str) -> dict:
     return _parse_json(raw)
 
 
-def grade_all(questions: list[dict], student_answers: dict) -> list[dict]:
+def grade_all(questions: list[dict], student_answers: dict, textbook_version: str | None = None,
+              grade: str = "", semester: str = "") -> list[dict]:
     """批改所有题目，返回带批改结果的列表"""
     results = []
     for q in questions:
         ans = student_answers.get(str(q["id"]), "未作答")
-        grading = grade_question(q, ans)
+        grading = grade_question(q, ans, textbook_version, grade, semester)
         results.append({**q, "student_answer": ans, "grading": grading})
     return results
 
@@ -353,12 +363,16 @@ PRACTICE_USER = """请针对"{knowledge_point}"这一知识点，为{grade}学�
 严格按JSON输出（格式同生成试卷），不输出其他内容。"""
 
 
-def generate_practice(knowledge_point: str, grade: str, count: int = 6) -> dict:
+def generate_practice(knowledge_point: str, grade: str, count: int = 6,
+                      textbook_version: str | None = None, semester: str = "") -> dict:
     from data.regions import get_exam_context
+    from core.knowledge_map import get_textbook_book, normalize_textbook_version
     region = config.get("region") or "全国通用"
-    textbook = config.get("textbook_version") or "人教版（PEP）"
+    textbook = normalize_textbook_version(textbook_version or config.get("textbook_version"))
+    book = get_textbook_book(grade, semester, textbook) if semester else None
     ctx = get_exam_context(region, textbook)
-    region_context = f"\n{ctx}\n" if ctx else ""
+    book_context = f"【教材依据】{textbook}" + (f"；{book['title']}；ISBN {book['isbn']}" if book else "")
+    region_context = f"\n{book_context}\n仅围绕该知识点和对应教材范围生成。\n{ctx}\n" if ctx else f"\n{book_context}\n仅围绕该知识点和对应教材范围生成。\n"
 
     raw = _chat(
         [

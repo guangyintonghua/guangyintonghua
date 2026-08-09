@@ -1,7 +1,7 @@
 # 人教版小学数学知识点体系
 # 结构: 年级 -> 册 -> 单元 -> [知识点列表]
 
-KNOWLEDGE_TREE: dict = {
+PEP_KNOWLEDGE_TREE: dict = {
     "一年级": {
         "上册": {
             "位置": ["上下前后左右", "位置描述"],
@@ -99,11 +99,16 @@ KNOWLEDGE_TREE: dict = {
     },
     "六年级": {
         "上册": {
-            "分数乘法": ["分数乘整数", "分数乘分数", "分数乘法运算律", "分数乘法解决问题"],
-            "分数除法": ["分数除以整数", "整数除以分数", "分数除以分数", "比的认识", "比的化简", "比的应用"],
-            "圆": ["圆的认识", "圆的周长", "圆的面积", "圆在实际中的应用"],
-            "百分数（一）": ["百分数意义", "百分数与小数互化", "百分数与分数互化", "百分数应用（折扣税率利率）"],
-            "统计": ["扇形统计图", "统计综合应用"],
+            "分数乘法": ["分数乘整数", "分数乘分数", "小数乘分数", "分数混合运算", "求一个数的几分之几"],
+            "位置与方向（二）": ["用方向和距离确定位置", "描述路线图"],
+            "分数除法": ["倒数", "分数除以整数", "一个数除以分数", "已知一个数的几分之几求这个数"],
+            "比": ["比的意义与读写", "比的基本性质与化简比", "按比分配"],
+            "圆": ["圆的要素与对称性", "圆的周长", "圆面积", "环形面积"],
+            "综合与实践：确定起跑线": ["跑道起跑线差的建模"],
+            "百分数（一）": ["百分数的意义与互化", "求一个数的百分之几", "求百分率", "求比一个数多或少百分之几的数"],
+            "扇形统计图": ["读扇形统计图"],
+            "综合与实践：节约用水": ["用统计数据解决节水问题"],
+            "数学广角——数与形": ["数形结合发现规律", "等比递减分数和"],
         },
         "下册": {
             "负数": ["负数认识", "负数大小比较"],
@@ -114,22 +119,65 @@ KNOWLEDGE_TREE: dict = {
     },
 }
 
+# 教材是出题、批改、掌握度统计的一级维度。新增版本时登记独立知识树即可。
+DEFAULT_TEXTBOOK_VERSION = "人教版（PEP）"
+TEXTBOOK_CATALOG: dict[str, dict] = {
+    DEFAULT_TEXTBOOK_VERSION: {
+        "status": "supported",
+        "publisher": "人民教育出版社",
+        "subject": "数学",
+        "knowledge_tree": PEP_KNOWLEDGE_TREE,
+        "books": {
+            ("六年级", "上册"): {
+                "title": "义务教育教科书·数学 六年级上册",
+                "approved_year": "2022",
+                "isbn": "978-7-107-36925-4",
+                "knowledge_card_count": 26,
+                "note": "依据已提炼的核心知识卡；不保存教材原文、图片或习题复刻。",
+            },
+        },
+    },
+}
 
-def get_topics_for_grade(grade: str) -> dict:
-    return KNOWLEDGE_TREE.get(grade, {})
+# 兼容旧模块导入；新代码应调用 get_textbook_tree()。
+KNOWLEDGE_TREE = PEP_KNOWLEDGE_TREE
 
 
-def get_all_kp_for_grade(grade: str) -> list[str]:
+def normalize_textbook_version(textbook_version: str | None) -> str:
+    return textbook_version if textbook_version in TEXTBOOK_CATALOG else DEFAULT_TEXTBOOK_VERSION
+
+
+def get_available_textbooks() -> list[dict]:
+    return [
+        {"id": version, "label": version, "status": data["status"],
+         "publisher": data["publisher"], "subject": data["subject"]}
+        for version, data in TEXTBOOK_CATALOG.items()
+    ]
+
+
+def get_textbook_tree(textbook_version: str | None = None) -> dict:
+    return TEXTBOOK_CATALOG[normalize_textbook_version(textbook_version)]["knowledge_tree"]
+
+
+def get_textbook_book(grade: str, semester: str, textbook_version: str | None = None) -> dict | None:
+    return TEXTBOOK_CATALOG[normalize_textbook_version(textbook_version)].get("books", {}).get((grade, semester))
+
+
+def get_topics_for_grade(grade: str, textbook_version: str | None = None) -> dict:
+    return get_textbook_tree(textbook_version).get(grade, {})
+
+
+def get_all_kp_for_grade(grade: str, textbook_version: str | None = None) -> list[str]:
     """返回某年级所有知识点的平铺列表"""
     result = []
-    for semester_data in KNOWLEDGE_TREE.get(grade, {}).values():
+    for semester_data in get_textbook_tree(textbook_version).get(grade, {}).values():
         for unit, kps in semester_data.items():
             result.extend(kps)
     return result
 
 
-def get_units_for_grade_semester(grade: str, semester: str) -> dict:
-    return KNOWLEDGE_TREE.get(grade, {}).get(semester, {})
+def get_units_for_grade_semester(grade: str, semester: str, textbook_version: str | None = None) -> dict:
+    return get_textbook_tree(textbook_version).get(grade, {}).get(semester, {})
 
 
 GRADES = ["一年级", "二年级", "三年级", "四年级", "五年级", "六年级"]

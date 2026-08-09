@@ -35,14 +35,17 @@ class GradeWorker(QThread):
     finished = pyqtSignal(list)
     error = pyqtSignal(str)
 
-    def __init__(self, questions: list, answers: dict):
+    def __init__(self, questions: list, answers: dict, textbook_version: str = "人教版（PEP）", grade: str = "", semester: str = ""):
         super().__init__()
         self.questions = questions
         self.answers = answers
+        self.textbook_version = textbook_version
+        self.grade = grade
+        self.semester = semester
 
     def run(self):
         try:
-            results = ai_engine.grade_all(self.questions, self.answers)
+            results = ai_engine.grade_all(self.questions, self.answers, self.textbook_version, self.grade, self.semester)
             self.finished.emit(results)
         except Exception as e:
             self.error.emit(str(e))
@@ -329,7 +332,11 @@ class SubmitPage(QWidget):
         self._submit_btn.setText("批改中...")
         self._grade_progress.show()
 
-        self._grade_worker = GradeWorker(self._exam.get("questions", []), answers)
+        self._grade_worker = GradeWorker(
+            self._exam.get("questions", []), answers,
+            self._exam.get("textbook_version") or "人教版（PEP）",
+            self._exam.get("grade", ""), self._exam.get("semester", ""),
+        )
         self._grade_worker.finished.connect(lambda r: self._on_graded(r, answers, int(sid)))
         self._grade_worker.error.connect(self._on_grade_error)
         self._grade_worker.start()
@@ -356,8 +363,9 @@ class SubmitPage(QWidget):
             score=score,
             total_score=total,
             image_path=self._image_path,
+            textbook_version=exam.get("textbook_version") or "人教版（PEP）",
         )
-        db.update_kp_mastery(student_id, exam.get("grade", ""), kp_stats)
+        db.update_kp_mastery(student_id, exam.get("grade", ""), kp_stats, exam.get("textbook_version") or "人教版（PEP）")
 
         # 积分 & 打卡
         q_count = len(graded_results)

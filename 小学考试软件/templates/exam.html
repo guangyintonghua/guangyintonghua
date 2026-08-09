@@ -94,6 +94,7 @@ const TYPE_DEFS = [
   {name:"计算题", defaultCount:6,  defaultScore:4},
   {name:"应用题", defaultCount:3,  defaultScore:6},
 ];
+let currentTextbookVersion = "人教版（PEP）";
 
 // 初始化题型行
 function initTypeRows() {
@@ -141,7 +142,7 @@ function syncDiff() {
 async function onGradeChange() {
   const grade = document.getElementById("sel-grade").value;
   const semester = document.getElementById("sel-semester").value;
-  const tree = await apiFetch(`/api/knowledge-map?grade=${encodeURIComponent(grade)}&semester=${encodeURIComponent(semester)}`);
+  const tree = await apiFetch(`/api/knowledge-map?grade=${encodeURIComponent(grade)}&semester=${encodeURIComponent(semester)}&textbook_version=${encodeURIComponent(currentTextbookVersion)}`);
   renderTopicTree(tree);
 }
 
@@ -184,7 +185,7 @@ function getTypeCounts() {
 
 async function loadAdaptive() {
   const topics = getSelectedTopics().join(",");
-  const data = await apiFetch(`/api/adaptive-difficulty?topics=${encodeURIComponent(topics)}`);
+  const data = await apiFetch(`/api/adaptive-difficulty?topics=${encodeURIComponent(topics)}&textbook_version=${encodeURIComponent(currentTextbookVersion)}`);
   document.getElementById("rng-easy").value   = data.easy;
   document.getElementById("rng-medium").value = data.medium;
   syncDiff();
@@ -224,6 +225,7 @@ async function generateExam() {
         grade:       document.getElementById("sel-grade").value,
         semester:    document.getElementById("sel-semester").value,
         topics, type_counts: typeCounts, difficulty: [easy, medium, hard],
+        textbook_version: currentTextbookVersion,
       }),
     });
 
@@ -283,7 +285,12 @@ function renderExamPreview(result) {
 }
 
 // 初始化
-initTypeRows();
-onGradeChange();
+async function initExamPage() {
+  const cfg = await apiFetch("/api/settings").catch(() => ({}));
+  currentTextbookVersion = cfg.textbook_version || currentTextbookVersion;
+  initTypeRows();
+  onGradeChange();
+}
+initExamPage();
 </script>
 {% endblock %}

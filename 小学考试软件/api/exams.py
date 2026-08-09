@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from api.tasks import create_task, run_task, get_task
 from data import database as db
 from core import ai_engine
+from core.knowledge_map import normalize_textbook_version
 import config
 
 router = APIRouter(tags=["exams"])
@@ -15,6 +16,7 @@ class ExamGenRequest(BaseModel):
     topics: list[str]
     type_counts: dict[str, list[int]]   # {"选择题": [count, score_each]}
     difficulty: list[int] = [40, 40, 20]
+    textbook_version: str | None = None
 
 
 @router.post("/exams/generate")
@@ -23,6 +25,7 @@ def generate_exam(body: ExamGenRequest):
     if not sid:
         raise HTTPException(400, "请先在设置中选择学生")
 
+    textbook_version = normalize_textbook_version(body.textbook_version or config.get("textbook_version"))
     type_counts = {k: tuple(v) for k, v in body.type_counts.items() if v[0] > 0}
     if not type_counts:
         raise HTTPException(400, "至少选择一种题型")
@@ -32,7 +35,7 @@ def generate_exam(body: ExamGenRequest):
     def _gen():
         result = ai_engine.generate_exam(
             body.grade, body.semester, body.topics,
-            type_counts, tuple(body.difficulty),
+            type_counts, tuple(body.difficulty), textbook_version,
         )
         questions = result.get("questions", [])
         total = result.get("total_score", 100)
@@ -44,6 +47,7 @@ def generate_exam(body: ExamGenRequest):
             topics=body.topics,
             questions=questions,
             total_score=total,
+            textbook_version=textbook_version,
         )
         return {"exam_id": exam_id, "questions": questions, "total_score": total}
 
@@ -89,9 +93,12 @@ def download_pdf(exam_id: int):
 
 
 @router.get("/adaptive-difficulty")
-def adaptive_difficulty(topics: str = ""):
+def adaptive_difficulty(topics: str = "", textbook_version: str = None):
     sid = config.get("default_student_id")
     if not sid:
         return {"easy": 40, "medium": 40, "hard": 20}
     topic_list = [t for t in topics.split(",") if t] if topics else None
-    return db.get_adaptive_difficulty(int(sid), topic_list)
+    return db.get_adaptive_difficulty(
+        int(sid), topic_list,
+        normalize_textbook_version(textbook_version or config.get("textbook_version")),
+    )

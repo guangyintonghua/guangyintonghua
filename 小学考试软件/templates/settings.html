@@ -53,11 +53,16 @@
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">地区 / 教材版本</label>
+        <label class="form-label">地区</label>
         <select class="form-control" id="def-region">
           <option>全国通用</option><option>北京</option><option>上海</option>
           <option>广东</option><option>浙江</option><option>江苏</option>
         </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">教材版本</label>
+        <select class="form-control" id="def-textbook"></select>
+        <div class="text-hint text-sm mt-8">只显示已接入教材；目前已完善人教版（PEP）。</div>
       </div>
       <button class="btn btn-primary" onclick="saveGeneral()">保存默认配置</button>
     </div>
@@ -78,9 +83,10 @@
 let allStudents = [];
 
 async function init() {
-  const [cfg, students] = await Promise.all([
+  const [cfg, students, textbookData] = await Promise.all([
     apiFetch("/api/settings/full"),
     apiFetch("/api/students"),
+    apiFetch("/api/textbooks"),
   ]);
   allStudents = students;
 
@@ -89,6 +95,11 @@ async function init() {
   document.getElementById("model-chat").value= cfg.model_chat || "deepseek-chat";
   document.getElementById("def-grade").value = cfg.default_grade || "三年级";
   document.getElementById("def-region").value= cfg.region || "全国通用";
+  const textbookSelect = document.getElementById("def-textbook");
+  textbookSelect.innerHTML = textbookData.items.map(item =>
+    `<option value="${item.id}">${item.label}</option>`
+  ).join("");
+  textbookSelect.value = cfg.textbook_version || textbookData.default;
 
   renderStudentList(students, cfg.default_student_id);
 }
@@ -155,6 +166,7 @@ async function saveGeneral() {
   const body = {
     default_grade: document.getElementById("def-grade").value,
     region:        document.getElementById("def-region").value,
+    textbook_version: document.getElementById("def-textbook").value,
   };
   await apiFetch("/api/settings", {method:"PUT", body: JSON.stringify(body)});
   toast("配置已保存", "success");

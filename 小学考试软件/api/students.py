@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from data import database as db
+from core.knowledge_map import normalize_textbook_version
 import config
 
 router = APIRouter(tags=["students"])
@@ -9,6 +10,7 @@ router = APIRouter(tags=["students"])
 class StudentIn(BaseModel):
     name: str
     grade: str
+    textbook_version: str | None = None
 
 
 @router.get("/students")
@@ -18,13 +20,19 @@ def list_students():
 
 @router.post("/students")
 def create_student(body: StudentIn):
-    sid = db.create_student(body.name, body.grade)
+    sid = db.create_student(
+        body.name, body.grade,
+        normalize_textbook_version(body.textbook_version or config.get("textbook_version")),
+    )
     return {"id": sid}
 
 
 @router.put("/students/{sid}")
 def update_student(sid: int, body: StudentIn):
-    db.update_student(sid, body.name, body.grade)
+    db.update_student(
+        sid, body.name, body.grade,
+        normalize_textbook_version(body.textbook_version or config.get("textbook_version")),
+    )
     return {"ok": True}
 
 
