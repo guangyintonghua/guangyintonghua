@@ -44,7 +44,11 @@ def submit_answers(body: SubmitBody):
     tid = create_task()
 
     def _grade():
-        graded = ai_engine.grade_all(exam["questions"], body.answers)
+        textbook_version = exam.get("textbook_version") or "人教版（PEP）"
+        graded = ai_engine.grade_all(
+            exam["questions"], body.answers, textbook_version,
+            exam.get("grade", ""), exam.get("semester", ""),
+        )
         kp_stats = analyzer.compute_kp_stats(graded)
         score, total = analyzer.compute_score(graded)
         student_id = int(sid)
@@ -59,8 +63,9 @@ def submit_answers(body: SubmitBody):
             score=score,
             total_score=total,
             image_path=body.image_path,
+            textbook_version=textbook_version,
         )
-        db.update_kp_mastery(student_id, exam.get("grade", ""), kp_stats)
+        db.update_kp_mastery(student_id, exam.get("grade", ""), kp_stats, textbook_version)
 
         correct = sum(1 for r in graded if r["grading"]["is_correct"])
         db.award_points(student_id, 10 + correct * 2, "完成批改")

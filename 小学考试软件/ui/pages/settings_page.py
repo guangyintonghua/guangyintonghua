@@ -10,7 +10,7 @@ from PyQt6.QtGui import QFont
 import config
 from data import database as db
 from data.regions import REGIONS, TEXTBOOKS
-from core.knowledge_map import GRADES
+from core.knowledge_map import GRADES, get_available_textbooks
 from core import tts_engine
 from ui.styles import PALETTE
 
@@ -165,7 +165,7 @@ class SettingsPage(QWidget):
         teach_form.addRow("所在地区：", self._region_combo)
 
         self._textbook_combo = QComboBox()
-        self._textbook_combo.addItems(list(TEXTBOOKS.keys()))
+        self._textbook_combo.addItems([item["label"] for item in get_available_textbooks()])
         saved_tb = config.get("textbook_version") or "人教版（PEP）"
         if saved_tb in TEXTBOOKS:
             self._textbook_combo.setCurrentText(saved_tb)

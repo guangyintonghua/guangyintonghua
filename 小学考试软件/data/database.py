@@ -4,6 +4,7 @@ import os
 from datetime import datetime, date, timedelta
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "exam.db")
+DEFAULT_TEXTBOOK_VERSION = "人教版（PEP）"
 
 
 def get_conn() -> sqlite3.Connection:
@@ -21,6 +22,7 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             grade TEXT NOT NULL,
+            textbook_version TEXT NOT NULL DEFAULT '人教版（PEP）',
             created_at TEXT DEFAULT (datetime('now', 'localtime'))
         );
 
@@ -30,6 +32,7 @@ def init_db():
             title TEXT,
             grade TEXT,
             semester TEXT,
+            textbook_version TEXT NOT NULL DEFAULT '人教版（PEP）',
             topics TEXT,
             questions TEXT,
             total_score INTEGER DEFAULT 100,
@@ -48,6 +51,7 @@ def init_db():
             score REAL DEFAULT 0,
             total_score REAL DEFAULT 100,
             image_path TEXT,
+            textbook_version TEXT NOT NULL DEFAULT '人教版（PEP）',
             submitted_at TEXT DEFAULT (datetime('now', 'localtime')),
             FOREIGN KEY (exam_id) REFERENCES exams(id),
             FOREIGN KEY (student_id) REFERENCES students(id)
@@ -58,10 +62,11 @@ def init_db():
             student_id INTEGER,
             knowledge_point TEXT,
             grade TEXT,
+            textbook_version TEXT NOT NULL DEFAULT '人教版（PEP）',
             total_attempts INTEGER DEFAULT 0,
             correct_count INTEGER DEFAULT 0,
             last_updated TEXT DEFAULT (datetime('now', 'localtime')),
-            UNIQUE(student_id, knowledge_point),
+            UNIQUE(student_id, knowledge_point, textbook_version),
             FOREIGN KEY (student_id) REFERENCES students(id)
         );
 
@@ -92,14 +97,57 @@ def init_db():
             FOREIGN KEY (student_id) REFERENCES students(id)
         );
         """)
+        _migrate_textbook_version(conn)
+
+
+def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
+    return column in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate_textbook_version(conn: sqlite3.Connection):
+    """Upgrade existing databases without losing historic records."""
+    for table in ("students", "exams", "submissions"):
+        if not _has_column(conn, table, "textbook_version"):
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN textbook_version TEXT NOT NULL "
+                f"DEFAULT '{DEFAULT_TEXTBOOK_VERSION}'"
+            )
+
+    # The old unique key could merge identically named knowledge points from
+    # different editions. Rebuild only that table, preserving all old data as PEP.
+    if _has_column(conn, "kp_mastery", "textbook_version"):
+        return
+    conn.execute("ALTER TABLE kp_mastery RENAME TO kp_mastery_legacy")
+    conn.execute("""
+        CREATE TABLE kp_mastery (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_id INTEGER,
+            knowledge_point TEXT,
+            grade TEXT,
+            textbook_version TEXT NOT NULL DEFAULT '人教版（PEP）',
+            total_attempts INTEGER DEFAULT 0,
+            correct_count INTEGER DEFAULT 0,
+            last_updated TEXT DEFAULT (datetime('now', 'localtime')),
+            UNIQUE(student_id, knowledge_point, textbook_version),
+            FOREIGN KEY (student_id) REFERENCES students(id)
+        )
+    """)
+    conn.execute("""
+        INSERT INTO kp_mastery
+        (id, student_id, knowledge_point, grade, textbook_version, total_attempts, correct_count, last_updated)
+        SELECT id, student_id, knowledge_point, grade, ?, total_attempts, correct_count, last_updated
+        FROM kp_mastery_legacy
+    """, (DEFAULT_TEXTBOOK_VERSION,))
+    conn.execute("DROP TABLE kp_mastery_legacy")
 
 
 # ── 学生 ──────────────────────────────────────
 
-def create_student(name: str, grade: str) -> int:
+def create_student(name: str, grade: str, textbook_version: str = DEFAULT_TEXTBOOK_VERSION) -> int:
     with get_conn() as conn:
         cur = conn.execute(
-            "INSERT INTO students (name, grade) VALUES (?, ?)", (name, grade)
+            "INSERT INTO students (name, grade, textbook_version) VALUES (?, ?, ?)",
+            (name, grade, textbook_version)
         )
         return cur.lastrowid
 
@@ -115,22 +163,26 @@ def get_student(student_id: int) -> dict | None:
         return dict(row) if row else None
 
 
-def update_student(student_id: int, name: str, grade: str):
+def update_student(student_id: int, name: str, grade: str, textbook_version: str | None = None):
     with get_conn() as conn:
-        conn.execute(
-            "UPDATE students SET name=?, grade=? WHERE id=?", (name, grade, student_id)
-        )
+        if textbook_version is None:
+            conn.execute("UPDATE students SET name=?, grade=? WHERE id=?", (name, grade, student_id))
+        else:
+            conn.execute("UPDATE students SET name=?, grade=?, textbook_version=? WHERE id=?",
+                         (name, grade, textbook_version, student_id))
 
 
 # ── 试卷 ──────────────────────────────────────
 
 def save_exam(student_id: int, title: str, grade: str, semester: str,
-              topics: list, questions: list, total_score: int) -> int:
+              topics: list, questions: list, total_score: int,
+              textbook_version: str = DEFAULT_TEXTBOOK_VERSION) -> int:
     with get_conn() as conn:
         cur = conn.execute(
-            """INSERT INTO exams (student_id, title, grade, semester, topics, questions, total_score)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO exams (student_id, title, grade, semester, textbook_version, topics, questions, total_score)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (student_id, title, grade, semester,
+             textbook_version,
              json.dumps(topics, ensure_ascii=False),
              json.dumps(questions, ensure_ascii=False),
              total_score),
@@ -152,7 +204,7 @@ def get_exam(exam_id: int) -> dict | None:
 def get_recent_exams(student_id: int, limit: int = 20) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT id, title, grade, semester, total_score, created_at FROM exams "
+            "SELECT id, title, grade, semester, textbook_version, total_score, created_at FROM exams "
             "WHERE student_id=? ORDER BY id DESC LIMIT ?",
             (student_id, limit),
         ).fetchall()
@@ -163,20 +215,21 @@ def get_recent_exams(student_id: int, limit: int = 20) -> list[dict]:
 
 def save_submission(exam_id: int, student_id: int, answers: dict,
                     graded_results: list, analysis: dict, kp_stats: dict,
-                    score: float, total_score: float, image_path: str = "") -> int:
+                    score: float, total_score: float, image_path: str = "",
+                    textbook_version: str = DEFAULT_TEXTBOOK_VERSION) -> int:
     with get_conn() as conn:
         cur = conn.execute(
             """INSERT INTO submissions
                (exam_id, student_id, answers, graded_results, analysis, kp_stats,
-                score, total_score, image_path)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                score, total_score, image_path, textbook_version)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 exam_id, student_id,
                 json.dumps(answers, ensure_ascii=False),
                 json.dumps(graded_results, ensure_ascii=False),
                 json.dumps(analysis, ensure_ascii=False),
                 json.dumps(kp_stats, ensure_ascii=False),
-                score, total_score, image_path,
+                score, total_score, image_path, textbook_version,
             ),
         )
         sub_id = cur.lastrowid
@@ -211,41 +264,46 @@ def get_submissions_for_exam(exam_id: int) -> list[dict]:
         return result
 
 
-def get_student_submissions(student_id: int, limit: int = 30) -> list[dict]:
+def get_student_submissions(student_id: int, limit: int = 30,
+                            textbook_version: str | None = None) -> list[dict]:
     with get_conn() as conn:
-        rows = conn.execute(
-            """SELECT s.id, s.score, s.total_score, s.submitted_at,
-                      e.title, e.grade, e.semester
+        sql = """SELECT s.id, s.score, s.total_score, s.submitted_at,
+                      e.title, e.grade, e.semester, e.textbook_version
                FROM submissions s JOIN exams e ON s.exam_id=e.id
-               WHERE s.student_id=? ORDER BY s.submitted_at DESC LIMIT ?""",
-            (student_id, limit),
-        ).fetchall()
+               WHERE s.student_id=?"""
+        args = [student_id]
+        if textbook_version:
+            sql += " AND e.textbook_version=?"
+            args.append(textbook_version)
+        rows = conn.execute(sql + " ORDER BY s.submitted_at DESC LIMIT ?", [*args, limit]).fetchall()
         return [dict(r) for r in rows]
 
 
 # ── 知识点掌握度（累计） ─────────────────────
 
-def update_kp_mastery(student_id: int, grade: str, kp_stats: dict):
+def update_kp_mastery(student_id: int, grade: str, kp_stats: dict,
+                      textbook_version: str = DEFAULT_TEXTBOOK_VERSION):
     with get_conn() as conn:
         for kp, v in kp_stats.items():
             conn.execute(
-                """INSERT INTO kp_mastery (student_id, knowledge_point, grade, total_attempts, correct_count)
-                   VALUES (?, ?, ?, ?, ?)
-                   ON CONFLICT(student_id, knowledge_point) DO UPDATE SET
+                """INSERT INTO kp_mastery (student_id, knowledge_point, grade, textbook_version, total_attempts, correct_count)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(student_id, knowledge_point, textbook_version) DO UPDATE SET
                      total_attempts = total_attempts + excluded.total_attempts,
                      correct_count = correct_count + excluded.correct_count,
                      last_updated = datetime('now', 'localtime')""",
-                (student_id, kp, grade, v["total"], v["correct"]),
+                (student_id, kp, grade, textbook_version, v["total"], v["correct"]),
             )
 
 
-def get_kp_mastery(student_id: int) -> list[dict]:
+def get_kp_mastery(student_id: int, textbook_version: str | None = None) -> list[dict]:
     with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM kp_mastery WHERE student_id=? ORDER BY "
-            "CAST(correct_count AS REAL)/CAST(total_attempts AS REAL) ASC",
-            (student_id,),
-        ).fetchall()
+        sql = "SELECT * FROM kp_mastery WHERE student_id=?"
+        args = [student_id]
+        if textbook_version:
+            sql += " AND textbook_version=?"
+            args.append(textbook_version)
+        rows = conn.execute(sql + " ORDER BY CAST(correct_count AS REAL)/CAST(total_attempts AS REAL) ASC", args).fetchall()
         result = []
         for r in rows:
             d = dict(r)
@@ -254,7 +312,8 @@ def get_kp_mastery(student_id: int) -> list[dict]:
         return result
 
 
-def get_adaptive_difficulty(student_id: int, selected_topics: list | None = None) -> dict:
+def get_adaptive_difficulty(student_id: int, selected_topics: list | None = None,
+                            textbook_version: str | None = None) -> dict:
     """
     Compute adaptive difficulty distribution based on the student's recent history.
 
@@ -264,8 +323,8 @@ def get_adaptive_difficulty(student_id: int, selected_topics: list | None = None
     Returns a dict with keys: easy, medium, hard (int %), plus diagnostic fields
     avg_score_rate, avg_kp_rate, exam_count, kp_count.
     """
-    subs = get_student_submissions(student_id, limit=5)
-    kp_data = {m["knowledge_point"]: m["rate"] for m in get_kp_mastery(student_id)}
+    subs = get_student_submissions(student_id, limit=5, textbook_version=textbook_version)
+    kp_data = {m["knowledge_point"]: m["rate"] for m in get_kp_mastery(student_id, textbook_version)}
 
     avg_score_rate = None
     exam_count = 0
